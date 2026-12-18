@@ -12,7 +12,8 @@ public class MainForm : Form
 
     private readonly AppCore _core = new();
 
-    private TextBox _search;
+    private TextBox _search, _nameSearch;
+    private ListBox _nameList;
     private Panel _resultPanel;
     private Label _nameLabel, _priceLabel, _infoLabel;
     private Label _statusOnline, _statusStore, _statusSync, _statusCount, _statusLast;
@@ -49,7 +50,7 @@ public class MainForm : Form
     {
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 120));
         Controls.Add(root);
@@ -76,22 +77,45 @@ public class MainForm : Form
         header.Controls.Add(settingsBtn);
         root.Controls.Add(header, 0, 0);
 
-        // --- Іздеу жолы (USB сканер осы жолға жазады)
-        var searchPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(18, 10, 18, 10) };
+        // --- Екі іздеу жолы
+        var searchTable = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(18, 6, 18, 6)
+        };
+        searchTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        searchTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+        searchTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        searchTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+
+        // 1-жол: штрихкод / доп. код (USB сканер осы жолға жазады)
         _search = new TextBox
         {
-            Dock = DockStyle.Fill, Font = new Font("Segoe UI", 28, FontStyle.Regular),
+            Dock = DockStyle.Fill, Font = new Font("Segoe UI", 24, FontStyle.Regular),
             BorderStyle = BorderStyle.FixedSingle
         };
         _search.KeyDown += Search_KeyDown;
-        var searchLabel = new Label
+        searchTable.Controls.Add(new Label
         {
-            Dock = DockStyle.Top, Text = "Штрихкод / доп. код (сканерлеңіз немесе теріңіз):",
-            Font = new Font("Segoe UI", 11), Height = 22, ForeColor = Color.DimGray
+            Dock = DockStyle.Fill, Text = "Штрихкод / доп. код (сканерлеңіз немесе теріңіз):",
+            Font = new Font("Segoe UI", 11), ForeColor = Color.DimGray, TextAlign = ContentAlignment.BottomLeft
+        }, 0, 0);
+        searchTable.Controls.Add(_search, 0, 1);
+
+        // 2-жол: тауардың атымен іздеу
+        _nameSearch = new TextBox
+        {
+            Dock = DockStyle.Fill, Font = new Font("Segoe UI", 22, FontStyle.Regular),
+            BorderStyle = BorderStyle.FixedSingle
         };
-        searchPanel.Controls.Add(_search);
-        searchPanel.Controls.Add(searchLabel);
-        root.Controls.Add(searchPanel, 0, 1);
+        _nameSearch.TextChanged += (s, e) => NameSearch();
+        searchTable.Controls.Add(new Label
+        {
+            Dock = DockStyle.Fill, Text = "Тауардың атымен іздеу (бағасын білу үшін):",
+            Font = new Font("Segoe UI", 11), ForeColor = Color.DimGray, TextAlign = ContentAlignment.BottomLeft
+        }, 0, 2);
+        searchTable.Controls.Add(_nameSearch, 0, 3);
+
+        root.Controls.Add(searchTable, 0, 1);
 
         // --- Нәтиже
         _resultPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(18, 6, 18, 6) };
@@ -110,9 +134,17 @@ public class MainForm : Form
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
             Font = new Font("Segoe UI", 96, FontStyle.Bold), ForeColor = Green
         };
-        _resultPanel.Controls.Add(_priceLabel);
+        // Ат бойынша іздеу нәтижелерінің тізімі (сол жақта, қажет кезде ғана көрінеді)
+        _nameList = new ListBox
+        {
+            Dock = DockStyle.Left, Width = 440, Font = new Font("Segoe UI", 14),
+            Visible = false, IntegralHeight = false
+        };
+        _nameList.SelectedIndexChanged += NameList_Selected;
+        _resultPanel.Controls.Add(_nameList);
         _resultPanel.Controls.Add(_nameLabel);
         _resultPanel.Controls.Add(_infoLabel);
+        _resultPanel.Controls.Add(_priceLabel);
         _resultPanel.Resize += (s, e) => FitPrice();
         root.Controls.Add(_resultPanel, 0, 2);
 
@@ -168,6 +200,9 @@ public class MainForm : Form
         var code = _search.Text.Trim();
         _search.Clear();
         if (code.Length == 0) { _search.Focus(); return; }
+        // Код бойынша іздегенде ат тізімін жасырамыз (карточка толық еніне шығады)
+        _nameSearch.Clear();
+        _nameList.Visible = false; _nameList.Items.Clear();
         var r = _core.Lookup(code, SearchMode.Any);
         ShowResult(r);
         _clearTimer.Stop(); _clearTimer.Start();
@@ -184,7 +219,11 @@ public class MainForm : Form
             _infoLabel.Text = $"Код: {r.ScannedCode}  ·  сатушыдан сұраңыз";
             return;
         }
-        var p = r.Product;
+        ShowProduct(r.Product, r.MatchedBy == MatchType.Alias ? r.ScannedCode : null);
+    }
+
+    private void ShowProduct(Product p, string aliasScanned)
+    {
         _nameLabel.ForeColor = Color.Black;
         _nameLabel.Text = (p.Active ? "" : "⛔ САТЫЛЫМНАН АЛЫНҒАН  ·  ") + p.Name;
         _priceLabel.ForeColor = p.Active ? Green : Color.Gray;
@@ -192,13 +231,58 @@ public class MainForm : Form
 
         string primary = p.Barcodes.Count > 0 ? p.Barcodes[0] : "—";
         string aliases = p.Aliases.Count > 0 ? string.Join(", ", p.Aliases) : "—";
-        string extra = r.MatchedBy == MatchType.Alias ? $"   (доп. код арқылы: {r.ScannedCode})" : "";
+        string extra = aliasScanned != null ? $"   (доп. код арқылы: {aliasScanned})" : "";
         _infoLabel.Text = $"Штрихкод: {primary}      Доп. код: {aliases}{extra}";
         FitPrice();
     }
 
+    // ---------- Атымен іздеу ----------
+
+    private void NameSearch()
+    {
+        var q = _nameSearch.Text.Trim();
+        if (q.Length < 2)
+        {
+            _nameList.Visible = false;
+            _nameList.Items.Clear();
+            return;
+        }
+        var matches = _core.Store.SearchByName(q, 100);
+        _nameList.BeginUpdate();
+        _nameList.Items.Clear();
+        foreach (var p in matches) _nameList.Items.Add(new NameItem(p));
+        _nameList.EndUpdate();
+        _nameList.Visible = matches.Count > 0;
+        if (matches.Count > 0)
+        {
+            _clearTimer.Stop();
+            _nameList.SelectedIndex = 0;   // бірінші сәйкестіктің бағасын бірден көрсету
+        }
+        else
+        {
+            _nameLabel.Text = "Тауар табылмады";
+            _nameLabel.ForeColor = Red;
+            _priceLabel.Text = "";
+            _infoLabel.Text = $"«{q}» деген атаумен тауар жоқ";
+        }
+    }
+
+    private void NameList_Selected(object sender, EventArgs e)
+    {
+        if (_nameList.SelectedItem is NameItem item) ShowProduct(item.Product, null);
+    }
+
+    private class NameItem
+    {
+        public readonly Product Product;
+        public NameItem(Product p) { Product = p; }
+        public override string ToString() =>
+            $"{Product.Name}   —   {AppCore.Money(Product.Price)}" + (Product.Active ? "" : "  (алынған)");
+    }
+
     private void ShowIdle()
     {
+        if (_nameList != null) { _nameList.Visible = false; _nameList.Items.Clear(); }
         _nameLabel.Text = "";
         _nameLabel.ForeColor = Color.Black;
         _priceLabel.Text = "";

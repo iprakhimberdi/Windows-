@@ -85,6 +85,28 @@ public class CatalogStore
         return new LookupResult { Mode = mode, ScannedCode = code };
     }
 
+    /// <summary>Тауардың атымен іздеу. Бірнеше сөз берілсе, бәрі атауда болуы керек («ппр муфта»).</summary>
+    public List<Product> SearchByName(string query, int limit)
+    {
+        var q = (query ?? "").Trim();
+        if (q.Length < 2) return new List<Product>();
+        var terms = q.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var matches = new List<Product>();
+        foreach (var p in _products.Values)
+        {
+            var name = (p.Name ?? "").ToLowerInvariant();
+            bool ok = true;
+            foreach (var t in terms) if (!name.Contains(t)) { ok = false; break; }
+            if (ok) matches.Add(p);
+            if (matches.Count >= 400) break;
+        }
+        matches.Sort((a, b) =>
+            a.Active != b.Active
+                ? (b.Active ? 1 : 0) - (a.Active ? 1 : 0)
+                : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        return matches.Count > limit ? matches.GetRange(0, limit) : matches;
+    }
+
     /// <summary>EAN-13 ↔ UPC-A (алдыңғы 0) және алдыңғы нөлдерсіз нұсқалар.</summary>
     private static List<string> CodeVariants(string code)
     {
